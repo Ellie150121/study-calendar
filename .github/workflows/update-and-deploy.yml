@@ -67,18 +67,24 @@ jobs:
           def remove_ads(page):
               page.evaluate("document.querySelectorAll('[class*=LFADDon]').forEach(e => e.remove())")
 
-          def click_menu(page, make_locator):
+                    def click_menu(page, make_locator):
               # 화면이 넘어가는 중에 실패해도 잠시 기다렸다가 다시 시도합니다.
+              last_error = ""
               for _ in range(5):
                   try:
                       page.wait_for_load_state("domcontentloaded")
                       remove_ads(page)
                       make_locator().evaluate("e => (e.closest('button, a') || e).click()")
                       return
-                  except Exception:
+                  except Exception as error:
+                      last_error = type(error).__name__ + ": " + str(error)[:200]
                       page.wait_for_timeout(2500)
+              print("메뉴 클릭 실패 원인:", last_error)
+              print("현재 주소:", urlsplit(page.url).path)
+              print("로그인 입력칸 보임:", page.locator("input[type='password']").count() > 0)
+              print("입장 버튼 보임:", page.get_by_text("입장", exact=True).count() > 0)
+              print("화면 글자 일부:", page.inner_text("body")[:300].replace("\n", " "))
               raise RuntimeError("메뉴 클릭에 실패했습니다.")
-
           def capture_response(response):
               try:
                   parts = urlsplit(response.url)

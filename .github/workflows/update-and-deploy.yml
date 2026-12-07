@@ -182,9 +182,13 @@ jobs:
           if os.path.exists("data/records.json"):
               for old in json.load(open("data/records.json", encoding="utf-8")):
                   rows_by_key[(old["date"], old["time"], old["title"])] = old
+          debug_count = 0
           for body in responses:
               payload = json.loads(body)
               for item in payload.get("list", []):
+                  if debug_count < 10:
+                      print("원본 항목:", json.dumps(item, ensure_ascii=False))
+                      debug_count += 1
                   stamp = datetime.strptime(item["QRDATE2"], "%Y/%m/%d %H:%M")
                   content_type = item.get("CONT_TYPE", "")
                   if content_type == "Movie":

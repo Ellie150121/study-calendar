@@ -182,28 +182,38 @@ jobs:
           if os.path.exists("data/records.json"):
               for old in json.load(open("data/records.json", encoding="utf-8")):
                   rows_by_key[(old["date"], old["time"], old["title"])] = old
-          debug_count = 0
           for body in responses:
               payload = json.loads(body)
               for item in payload.get("list", []):
-                  if debug_count < 10:
-                      print("원본 항목:", json.dumps(item, ensure_ascii=False))
-                      debug_count += 1
                   stamp = datetime.strptime(item["QRDATE2"], "%Y/%m/%d %H:%M")
                   content_type = item.get("CONT_TYPE", "")
-                  if content_type == "Movie":
-                      seconds = item.get("MOVIE_RUNTIME", 0)
-                  elif content_type == "Song":
-                      seconds = item.get("SONG_RUNTIME", 0)
+
+                  def num(value):
+                      try:
+                          return float(str(value).replace(",", "") or 0)
+                      except ValueError:
+                          return 0.0
+
+                  # 종류마다 시간이 들어 있는 항목이 달라서 모두 더합니다.
+                  seconds = sum(
+                      num(item.get(name))
+                      for name in ("PAGE_RUNTIME", "MOVIE_RUNTIME", "SONG_RUNTIME", "MOVIE_A_RUNTIME", "SONG_A_RUNTIME")
+                  )
+                  # 점수도 종류마다 항목이 다릅니다. StarWords 게임 점수는 학습 점수가 아니라서 뺍니다.
+                  if content_type == "StarWords":
+                      point = 0
                   else:
-                      seconds = item.get("PAGE_RUNTIME", 0)
+                      point = max(
+                          num(item.get(name))
+                          for name in ("STUDY_POINT", "EBOOK_POINT", "MOVIE_AUTO_POINT", "SONG_POINT", "SONG_AUTO_POINT")
+                      )
 
                   row = {
                       "date": stamp.strftime("%Y-%m-%d"),
                       "time": stamp.strftime("%H:%M"),
                       "title": item.get("CONT_TITLE", ""),
-                      "score": item.get("STUDY_POINT", ""),
-                      "seconds": round(float(seconds or 0)),
+                      "score": str(int(point)) if point else "",
+                      "seconds": round(seconds),
                   }
                   key = (row["date"], row["time"], row["title"])
                   rows_by_key[key] = row

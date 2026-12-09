@@ -27,7 +27,9 @@ jobs:
           LF_CHILD_NAME: ${{ secrets.LITTLEFOX_CHILD_NAME }}
         run: |
           python - <<'PY'
+          import json
           import os
+          import re
           from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright
 
@@ -84,102 +86,50 @@ jobs:
               page.goto("https://www.littlefox.co.kr/ko/studyplan/", wait_until="domcontentloaded")
               page.wait_for_timeout(5000)
               close_popups(page)
-              print("---- 학습계획 화면 ----")
-              print("현재 주소:", urlsplit(page.url).path)
-              try:
-                  print("화면 글자:", short(page.inner_text("body"), 900))
-              except Exception:
-                  pass
 
-              row = page.locator("tr", has_text="동화").first
-              if row.count() == 0:
-                  print("오늘 학습계획에 동화 줄이 없습니다. 오늘 계획이 있는 날 다시 실행해 주세요.")
-                  browser.close()
-                  raise SystemExit(0)
+              plan = page.evaluate(
+                  """() => Array.from(document.querySelectorAll('tr')).map(tr => {
+                      const f = tr.querySelector('input[name=fcid]');
+                      const t = tr.querySelector('td.subject');
+                      const tags = Array.from(tr.querySelectorAll('li.learning_tag')).map(x => x.textContent.trim());
+                      return (f && t) ? {fcid: f.value, title: t.textContent.trim(), tags: tags} : null;
+                  }).filter(Boolean)"""
+              )
+              print("---- 오늘 학습계획 책 ----")
+              for item in plan:
+                  print(json.dumps(item, ensure_ascii=False))
+              if not plan:
+                  print("오늘 학습계획에 책이 없습니다. 계획이 있는 날 다시 실행해 주세요.")
 
-              print("---- 계획 한 줄 HTML ----")
-              print(short(row.evaluate("e => e.outerHTML"), 1800))
-
-              cells = row.locator("td")
-              title = ""
-              try:
-                  title = cells.nth(2).inner_text().strip().split("\n")[0]
-              except Exception:
-                  pass
-              print("책 제목으로 읽은 글자:", title)
-
-              try:
-                  page.get_by_text(title, exact=False).first.click(timeout=5000)
-                  page.wait_for_timeout(3500)
-              except Exception as error:
-                  print("제목 클릭 실패:", type(error).__name__)
-
-              print("---- 학습자료 영역 HTML ----")
-              try:
-                  html = page.evaluate(
-                      "() => { const lab = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && e.textContent.trim() === '학습자료'); if (!lab) return '학습자료 글자를 찾지 못함'; let n = lab; for (let i = 0; i < 3 && n.parentElement; i++) n = n.parentElement; return n.outerHTML.slice(0, 3500); }"
-                  )
-                  print(short(html, 3500))
-              except Exception as error:
-                  print("학습자료 영역 읽기 실패:", type(error).__name__)
-
-              print("---- 단어장 아이콘 후보 ----")
-              candidate = None
-              selectors = [
-                  "a[href*='vocabulary']",
-                  "[onclick*='vocabulary']",
-                  "[onclick*='ocab']",
-                  "[title*='단어']",
-                  "[alt*='단어']",
-              ]
-              for selector in selectors:
+              for item in plan[:3]:
+                  url = "https://www.littlefox.co.kr/ko/supplement/vocabulary/" + item["fcid"]
+                  print("---- 책별 단어장:", item["title"], url, "----")
+                  vp = context.new_page()
+                  vp.set_default_timeout(10000)
                   try:
-                      found = page.locator(selector)
-                      count = found.count()
-                      print(selector, "개수:", count)
-                      if count > 0 and candidate is None:
-                          candidate = found.first
-                          print("후보 HTML:", short(candidate.evaluate("e => e.outerHTML"), 500))
+                      vp.goto(url, wait_until="domcontentloaded")
+                      vp.wait_for_timeout(3500)
+                      print("열린 주소:", vp.url)
+                      print("화면 글자:", short(vp.inner_text("body"), 300))
+                      rows = vp.evaluate(
+                          """() => Array.from(document.querySelectorAll('tr')).map(tr => {
+                              const w = tr.querySelector('input[name^="SelTitle"]');
+                              const m = tr.querySelector('input[name^="SelMean"]');
+                              const e = tr.querySelector('dd input[type=hidden]');
+                              if (!w) return null;
+                              return {word: w.value, meaning: m ? m.value : '', example_html: e ? e.value : ''};
+                          }).filter(Boolean)"""
+                      )
+                      print("단어 개수:", len(rows))
+                      for row in rows[:8]:
+                          html = row["example_html"]
+                          row["example"] = re.sub(r"<[^>]+>", "", html)
+                          row["target"] = re.findall(r"<strong>(.*?)</strong>", html)
+                          del row["example_html"]
+                          print(json.dumps(row, ensure_ascii=False))
                   except Exception as error:
-                      print(selector, "확인 실패:", type(error).__name__)
-
-              if candidate is not None:
-                  try:
-                      candidate.click(timeout=5000)
-                      page.wait_for_timeout(4000)
-                  except Exception as error:
-                      print("아이콘 클릭 실패:", type(error).__name__)
-              else:
-                  print("단어장 아이콘 후보를 찾지 못했습니다.")
-
-              print("---- 열린 창 목록 ----")
-              for item in context.pages:
-                  print(item.url)
-
-              target = None
-              for item in context.pages:
-                  if "vocabulary" in item.url and item is not page:
-                      target = item
-              if target is None and "vocabulary" in page.url:
-                  target = page
-
-              if target is not None:
-                  target.wait_for_timeout(2500)
-                  print("---- 단어장 화면 ----")
-                  print("주소:", target.url)
-                  try:
-                      print("글자:", short(target.inner_text("body"), 700))
-                  except Exception:
-                      pass
-                  try:
-                      box = target.locator("input[type='checkbox']").nth(1)
-                      print("단어 한 줄 HTML:", short(box.evaluate(
-                          "e => { let n = e; for (let i = 0; i < 3 && n.parentElement; i++) n = n.parentElement; return n.outerHTML; }"
-                      ), 2200))
-                  except Exception as error:
-                      print("단어 한 줄 읽기 실패:", type(error).__name__)
-              else:
-                  print("단어장 화면에 도달하지 못했습니다.")
+                      print("단어장 읽기 실패:", type(error).__name__, str(error)[:200])
+                  vp.close()
 
               browser.close()
           PY

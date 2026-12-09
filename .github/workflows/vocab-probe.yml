@@ -1,0 +1,137 @@
+name: 단어장 탐색 (읽기 전용)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Python 준비
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Playwright 설치
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: 단어장 화면 살펴보기
+        env:
+          LF_ID: ${{ secrets.LITTLEFOX_ID }}
+          LF_PW: ${{ secrets.LITTLEFOX_PW }}
+          LF_CHILD_NAME: ${{ secrets.LITTLEFOX_CHILD_NAME }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+
+          seen = []
+          bodies = []
+
+          def close_popups(page):
+              for label in ["닫기", "×"]:
+                  try:
+                      for item in page.get_by_text(label, exact=True).all():
+                          try:
+                              if item.is_visible():
+                                  item.click(timeout=1500)
+                          except Exception:
+                              pass
+                  except Exception:
+                      pass
+
+          def on_response(response):
+              try:
+                  parts = urlsplit(response.url)
+                  if not parts.netloc.endswith("littlefox.co.kr"):
+                      return
+                  kind = response.request.resource_type
+                  if kind not in ("xhr", "fetch", "document"):
+                      return
+                  seen.append(f"{response.request.method} {response.status} {kind} {parts.path}")
+                  if kind in ("xhr", "fetch") and response.status == 200:
+                      text = response.text()
+                      bodies.append((parts.path, text))
+              except Exception as error:
+                  seen.append("응답 읽기 실패: " + type(error).__name__)
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              context = browser.new_context(locale="ko-KR")
+              page = context.new_page()
+              page.set_default_timeout(10000)
+              page.on("dialog", lambda dialog: dialog.accept())
+              page.goto("https://www.littlefox.co.kr/", wait_until="domcontentloaded")
+              page.wait_for_timeout(2500)
+              close_popups(page)
+
+              password = page.locator("input[type='password']").first
+              if password.count() == 0:
+                  raise RuntimeError("로그인 입력칸을 찾지 못했습니다.")
+              password.locator("xpath=preceding::input[1]").fill(os.environ["LF_ID"])
+              password.fill(os.environ["LF_PW"])
+              page.get_by_text("로그인", exact=True).first.click()
+              page.wait_for_timeout(3500)
+              close_popups(page)
+
+              child_name = os.environ["LF_CHILD_NAME"]
+              try:
+                  child = page.get_by_text(child_name, exact=True).first
+                  if child.is_visible(timeout=2500):
+                      enter = child.locator(
+                          "xpath=following::*[normalize-space(.)='입장' or @value='입장'][1]"
+                      )
+                      if enter.count() > 0:
+                          enter.click()
+                          page.wait_for_timeout(3500)
+                          close_popups(page)
+              except Exception:
+                  pass
+
+              page.on("response", on_response)
+              page.goto("https://www.littlefox.co.kr/ko/vocabulary", wait_until="domcontentloaded")
+              page.wait_for_timeout(6000)
+              try:
+                  page.wait_for_load_state("networkidle", timeout=15000)
+              except Exception:
+                  pass
+
+              print("현재 주소:", urlsplit(page.url).path)
+              print("---- 불러온 주소 목록 ----")
+              for line in seen:
+                  print(line)
+
+              print("---- 데이터 응답 앞부분 ----")
+              for path, text in bodies:
+                  print(path, "길이", len(text))
+                  print("   ", text[:400].replace("\n", " "))
+
+              print("---- 화면 글자 앞부분 ----")
+              try:
+                  print(page.inner_text("body")[:600].replace("\n", " | "))
+              except Exception:
+                  pass
+
+              # 왼쪽의 단어장 이름(예: 작은아씨들)을 눌렀을 때 무엇이 오가는지도 확인합니다.
+              seen.clear()
+              bodies.clear()
+              try:
+                  page.get_by_text("작은아씨들", exact=False).first.click(timeout=4000)
+                  page.wait_for_timeout(4000)
+                  print("---- 단어장 폴더를 눌렀을 때 ----")
+                  for line in seen:
+                      print(line)
+                  for path, text in bodies:
+                      print(path, "길이", len(text))
+                      print("   ", text[:400].replace("\n", " "))
+              except Exception as error:
+                  print("폴더 클릭 실패:", type(error).__name__)
+
+              browser.close()
+          PY

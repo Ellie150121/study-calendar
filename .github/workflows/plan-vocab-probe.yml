@@ -1,0 +1,185 @@
+name: 학습계획 책 단어장 탐색 (읽기 전용)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Python 준비
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Playwright 설치
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: 학습계획에서 단어장까지 따라가 보기
+        env:
+          LF_ID: ${{ secrets.LITTLEFOX_ID }}
+          LF_PW: ${{ secrets.LITTLEFOX_PW }}
+          LF_CHILD_NAME: ${{ secrets.LITTLEFOX_CHILD_NAME }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+
+          def close_popups(page):
+              for label in ["닫기", "×"]:
+                  try:
+                      for item in page.get_by_text(label, exact=True).all():
+                          try:
+                              if item.is_visible():
+                                  item.click(timeout=1500)
+                          except Exception:
+                              pass
+                  except Exception:
+                      pass
+
+          def short(text, n=600):
+              return (text or "")[:n].replace("\n", " ").replace("\t", " ")
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              context = browser.new_context(locale="ko-KR")
+              extra_pages = []
+              context.on("page", lambda new_page: extra_pages.append(new_page))
+              page = context.new_page()
+              page.set_default_timeout(10000)
+              page.on("dialog", lambda dialog: dialog.accept())
+              page.goto("https://www.littlefox.co.kr/", wait_until="domcontentloaded")
+              page.wait_for_timeout(2500)
+              close_popups(page)
+
+              password = page.locator("input[type='password']").first
+              if password.count() == 0:
+                  raise RuntimeError("로그인 입력칸을 찾지 못했습니다.")
+              password.locator("xpath=preceding::input[1]").fill(os.environ["LF_ID"])
+              password.fill(os.environ["LF_PW"])
+              page.get_by_text("로그인", exact=True).first.click()
+              page.wait_for_timeout(3500)
+              close_popups(page)
+
+              child_name = os.environ["LF_CHILD_NAME"]
+              try:
+                  child = page.get_by_text(child_name, exact=True).first
+                  if child.is_visible(timeout=2500):
+                      enter = child.locator(
+                          "xpath=following::*[normalize-space(.)='입장' or @value='입장'][1]"
+                      )
+                      if enter.count() > 0:
+                          enter.click()
+                          page.wait_for_timeout(3500)
+                          close_popups(page)
+              except Exception:
+                  pass
+
+              page.goto("https://www.littlefox.co.kr/ko/studyplan/", wait_until="domcontentloaded")
+              page.wait_for_timeout(5000)
+              close_popups(page)
+              print("---- 학습계획 화면 ----")
+              print("현재 주소:", urlsplit(page.url).path)
+              try:
+                  print("화면 글자:", short(page.inner_text("body"), 900))
+              except Exception:
+                  pass
+
+              row = page.locator("tr", has_text="동화").first
+              if row.count() == 0:
+                  print("오늘 학습계획에 동화 줄이 없습니다. 오늘 계획이 있는 날 다시 실행해 주세요.")
+                  browser.close()
+                  raise SystemExit(0)
+
+              print("---- 계획 한 줄 HTML ----")
+              print(short(row.evaluate("e => e.outerHTML"), 1800))
+
+              cells = row.locator("td")
+              title = ""
+              try:
+                  title = cells.nth(2).inner_text().strip().split("\n")[0]
+              except Exception:
+                  pass
+              print("책 제목으로 읽은 글자:", title)
+
+              try:
+                  page.get_by_text(title, exact=False).first.click(timeout=5000)
+                  page.wait_for_timeout(3500)
+              except Exception as error:
+                  print("제목 클릭 실패:", type(error).__name__)
+
+              print("---- 학습자료 영역 HTML ----")
+              try:
+                  html = page.evaluate(
+                      "() => { const lab = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && e.textContent.trim() === '학습자료'); if (!lab) return '학습자료 글자를 찾지 못함'; let n = lab; for (let i = 0; i < 3 && n.parentElement; i++) n = n.parentElement; return n.outerHTML.slice(0, 3500); }"
+                  )
+                  print(short(html, 3500))
+              except Exception as error:
+                  print("학습자료 영역 읽기 실패:", type(error).__name__)
+
+              print("---- 단어장 아이콘 후보 ----")
+              candidate = None
+              selectors = [
+                  "a[href*='vocabulary']",
+                  "[onclick*='vocabulary']",
+                  "[onclick*='ocab']",
+                  "[title*='단어']",
+                  "[alt*='단어']",
+              ]
+              for selector in selectors:
+                  try:
+                      found = page.locator(selector)
+                      count = found.count()
+                      print(selector, "개수:", count)
+                      if count > 0 and candidate is None:
+                          candidate = found.first
+                          print("후보 HTML:", short(candidate.evaluate("e => e.outerHTML"), 500))
+                  except Exception as error:
+                      print(selector, "확인 실패:", type(error).__name__)
+
+              if candidate is not None:
+                  try:
+                      candidate.click(timeout=5000)
+                      page.wait_for_timeout(4000)
+                  except Exception as error:
+                      print("아이콘 클릭 실패:", type(error).__name__)
+              else:
+                  print("단어장 아이콘 후보를 찾지 못했습니다.")
+
+              print("---- 열린 창 목록 ----")
+              for item in context.pages:
+                  print(item.url)
+
+              target = None
+              for item in context.pages:
+                  if "vocabulary" in item.url and item is not page:
+                      target = item
+              if target is None and "vocabulary" in page.url:
+                  target = page
+
+              if target is not None:
+                  target.wait_for_timeout(2500)
+                  print("---- 단어장 화면 ----")
+                  print("주소:", target.url)
+                  try:
+                      print("글자:", short(target.inner_text("body"), 700))
+                  except Exception:
+                      pass
+                  try:
+                      box = target.locator("input[type='checkbox']").nth(1)
+                      print("단어 한 줄 HTML:", short(box.evaluate(
+                          "e => { let n = e; for (let i = 0; i < 3 && n.parentElement; i++) n = n.parentElement; return n.outerHTML; }"
+                      ), 2200))
+                  except Exception as error:
+                      print("단어 한 줄 읽기 실패:", type(error).__name__)
+              else:
+                  print("단어장 화면에 도달하지 못했습니다.")
+
+              browser.close()
+          PY

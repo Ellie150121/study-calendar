@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fffdfb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="단어 시험">
+  <title>단어 시험</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png">
+  <style>
+    :root{--ink:#5c4e48;--muted:#a68070;--peach:#f6c3aa;--coral:#eb7e78;--green:#398969;--greensoft:#e5f1e9;--rowpink:#fff5ef;--line:#f2e3dc;--paper:#fffdfb}
+    *{box-sizing:border-box}
+    html{-webkit-text-size-adjust:100%}
+    body{margin:0;background:var(--paper);color:var(--ink);font-family:'Comic Sans MS','Comic Sans',cursive,sans-serif;min-height:100vh}
+    .shell{max-width:560px;margin:0 auto;padding:12px 14px calc(40px + env(safe-area-inset-bottom))}
+    .top{display:flex;align-items:center;justify-content:space-between;padding:6px 0 10px}
+    .top a{color:var(--green);font-weight:700;font-size:14px;text-decoration:none;padding:6px 2px}
+    .top h1{margin:0;font-size:19px}
+    .top .spacer{width:56px}
+    .card{background:#fff;border:2px solid var(--peach);border-radius:19px;padding:10px 10px 12px;margin-bottom:12px}
+    .row{display:flex;align-items:center;gap:8px}
+    .grow{flex:1}
+    .muted{color:var(--muted);font-size:12px;line-height:1.45}
+    .msg{color:var(--coral);font-size:12px;line-height:1.5;margin:6px 2px}
+    button{font-family:inherit;cursor:pointer}
+    .btn{border:1px solid #eadbd4;background:#fff;color:#806e65;border-radius:10px;padding:7px 12px;font-size:12px}
+    .btn.green{background:var(--greensoft);border:0;color:var(--green);font-weight:700}
+    .link{border:0;background:none;color:var(--green);font-size:12px;padding:6px}
+    .link.gray{color:var(--muted)}
+    input[type=date]{font-family:inherit;border:1px solid #eadbd4;border-radius:10px;padding:6px 8px;color:var(--ink);background:#fff;font-size:13px}
+    .book-title{font-size:14px;font-weight:700;line-height:1.35;margin:0}
+    .count{color:var(--green);font-size:11px;font-weight:700}
+    hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+    .word{display:flex;align-items:flex-start;gap:9px;padding:7px 7px;border-radius:10px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+    .word:nth-child(odd){background:var(--rowpink)}
+    .word input{margin:3px 0 0;width:18px;height:18px;accent-color:#69a987;flex:none}
+    .word .en{font-size:14px;font-weight:700;line-height:1.3}
+    .word.off .en{color:var(--muted)}
+    .word .ko{font-size:12px;color:var(--muted);line-height:1.4;margin-top:1px}
+    .word .ex{font-size:11px;color:#b79a8b;line-height:1.4;margin-top:2px}
+    .word .ex b{color:var(--green)}
+    .foot{text-align:center;color:var(--muted);font-size:11px;margin-top:16px}
+  </style>
+</head>
+<body>
+<main class="shell">
+  <div class="top">
+    <a href="./">‹ 달력</a>
+    <h1>단어 시험</h1>
+    <span class="spacer"></span>
+  </div>
+
+  <section class="card">
+    <div class="row">
+      <button id="signIn" class="btn green" hidden>Google로 로그인</button>
+      <span id="who" class="muted grow"></span>
+      <button id="signOut" class="link gray" hidden>로그아웃</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span class="muted">날짜</span>
+      <input id="dateInput" type="date">
+    </div>
+    <p id="msg" class="msg" hidden></p>
+  </section>
+
+  <div id="books"></div>
+
+  <p class="foot">시험 화면은 다음 단계에서 추가돼요.</p>
+</main>
+
+<script src="./firebase-config.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="./vocab.js?v=1"></script>
+</body>
+</html>

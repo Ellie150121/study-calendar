@@ -1,0 +1,212 @@
+name: 단어 수집 (학습계획 책 → Firebase)
+
+on:
+  workflow_dispatch:
+    inputs:
+      write:
+        description: "true로 하면 Firebase에 실제로 저장합니다. 비워 두면 로그로만 확인합니다."
+        required: false
+        default: "false"
+  schedule:
+    # 한국 시간 23:50 (기록 수집 23:30 보다 20분 뒤에 실행해 로그인이 겹치지 않게 합니다)
+    - cron: "50 14 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Python 준비
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 도구 설치
+        run: |
+          pip install playwright firebase-admin
+          playwright install --with-deps chromium
+
+      - name: 단어 가져오기
+        env:
+          LF_ID: ${{ secrets.LITTLEFOX_ID }}
+          LF_PW: ${{ secrets.LITTLEFOX_PW }}
+          LF_CHILD_NAME: ${{ secrets.LITTLEFOX_CHILD_NAME }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_UID: ${{ secrets.FIREBASE_UID }}
+          WRITE_INPUT: ${{ inputs.write }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from datetime import datetime, timedelta, timezone
+          from playwright.sync_api import sync_playwright
+
+          KST = timezone(timedelta(hours=9))
+          today = datetime.now(KST).strftime("%Y-%m-%d")
+          write = (
+              os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+              or os.environ.get("WRITE_INPUT", "").strip().lower() == "true"
+          )
+          print("오늘 날짜(한국):", today, "| 저장 모드:", write)
+
+          # 아주 기본적인 단어는 처음부터 시험 후보에서 뺍니다. (앱에서 부모님이 다시 고를 수 있습니다.)
+          BASIC = set("""
+          a an the i you he she it we they me him her us them my your his its our their this that these those
+          is am are was were be been being do does did have has had will would can could should may might must
+          and or but so if because when while then than as of in on at to for from with by about into over after before up down out off
+          not no yes all any some many much more most other each every very too also just only even still again
+          go goes went gone come came get got give gave take took make made see saw look say said tell told know knew think thought
+          want like love need use find work call try ask feel leave put keep let begin help show hear play run move live believe bring
+          big small little long short high low old new young good bad great nice happy sad hot cold fast slow easy hard
+          man woman boy girl child children people friend mom dad mother father family brother sister baby
+          day night morning evening today tomorrow time year week month hour minute
+          one two three four five six seven eight nine ten first second last next
+          home house school room door window table chair book pen bag car bus train
+          eat drink food water milk bread apple rice cake
+          dog cat bird fish animal tree flower sun moon star sky rain snow wind
+          red blue green yellow black white pink color
+          here there where what who why how which
+          yes no please thank sorry hello hi bye
+          name word story picture song game
+          """.split())
+
+          def default_selected(word):
+              w = word.strip()
+              if not w or w[0].isupper():
+                  return False
+              parts = re.findall(r"[a-zA-Z']+", w.lower())
+              if not parts:
+                  return False
+              return not all(part in BASIC for part in parts)
+
+          def close_popups(page):
+              for label in ["닫기", "×"]:
+                  try:
+                      for item in page.get_by_text(label, exact=True).all():
+                          try:
+                              if item.is_visible():
+                                  item.click(timeout=1500)
+                          except Exception:
+                              pass
+                  except Exception:
+                      pass
+
+          books = []
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              context = browser.new_context(locale="ko-KR")
+              page = context.new_page()
+              page.set_default_timeout(10000)
+              page.on("dialog", lambda dialog: dialog.accept())
+              page.goto("https://www.littlefox.co.kr/", wait_until="domcontentloaded")
+              page.wait_for_timeout(2500)
+              close_popups(page)
+
+              password = page.locator("input[type='password']").first
+              if password.count() == 0:
+                  raise RuntimeError("로그인 입력칸을 찾지 못했습니다.")
+              password.locator("xpath=preceding::input[1]").fill(os.environ["LF_ID"])
+              password.fill(os.environ["LF_PW"])
+              page.get_by_text("로그인", exact=True).first.click()
+              page.wait_for_timeout(3500)
+              close_popups(page)
+
+              child_name = os.environ["LF_CHILD_NAME"]
+              try:
+                  child = page.get_by_text(child_name, exact=True).first
+                  if child.is_visible(timeout=2500):
+                      enter = child.locator(
+                          "xpath=following::*[normalize-space(.)='입장' or @value='입장'][1]"
+                      )
+                      if enter.count() > 0:
+                          enter.click()
+                          page.wait_for_timeout(3500)
+                          close_popups(page)
+              except Exception:
+                  pass
+
+              page.goto("https://www.littlefox.co.kr/ko/studyplan/", wait_until="domcontentloaded")
+              page.wait_for_timeout(5000)
+              close_popups(page)
+
+              plan = page.evaluate(
+                  """() => Array.from(document.querySelectorAll('tr')).map(tr => {
+                      const f = tr.querySelector('input[name=fcid]');
+                      const t = tr.querySelector('td.subject');
+                      return (f && t) ? {fcid: f.value, title: t.textContent.trim()} : null;
+                  }).filter(Boolean)"""
+              )
+              print("오늘 학습계획 책:", json.dumps(plan, ensure_ascii=False))
+              if not plan:
+                  print("오늘 학습계획에 책이 없어서 저장할 것이 없습니다.")
+
+              for item in plan:
+                  url = "https://www.littlefox.co.kr/ko/supplement/vocabulary/" + item["fcid"]
+                  vp = context.new_page()
+                  vp.set_default_timeout(10000)
+                  vp.goto(url, wait_until="domcontentloaded")
+                  vp.wait_for_timeout(3500)
+                  rows = vp.evaluate(
+                      """() => Array.from(document.querySelectorAll('tr')).map(tr => {
+                          const w = tr.querySelector('input[name^="SelTitle"]');
+                          const m = tr.querySelector('input[name^="SelMean"]');
+                          const e = tr.querySelector('dd input[type=hidden]');
+                          if (!w) return null;
+                          return {word: w.value, meaning: m ? m.value : '', example_html: e ? e.value : ''};
+                      }).filter(Boolean)"""
+                  )
+                  vp.close()
+                  if not rows:
+                      raise RuntimeError("단어를 읽지 못했습니다: " + item["fcid"])
+                  words = []
+                  for row in rows:
+                      html = row["example_html"]
+                      words.append({
+                          "word": row["word"].strip(),
+                          "meaning": row["meaning"].strip(),
+                          "example": re.sub(r"<[^>]+>", "", html).strip(),
+                          "targets": [t.strip() for t in re.findall(r"<strong>(.*?)</strong>", html) if t.strip()],
+                          "selected": default_selected(row["word"]),
+                      })
+                  books.append({"fcid": item["fcid"], "title": item["title"], "words": words})
+              browser.close()
+
+          for book in books:
+              chosen = sum(1 for w in book["words"] if w["selected"])
+              print(f'책 {book["fcid"]} "{book["title"]}": 단어 {len(book["words"])}개, 시험 후보 {chosen}개')
+              for w in book["words"][:6]:
+                  print("  ", json.dumps(w, ensure_ascii=False))
+
+          if not write:
+              print("연습 실행이라 Firebase에 저장하지 않았습니다. (저장하려면 write 칸에 true 를 입력하세요)")
+          elif books:
+              import firebase_admin
+              from firebase_admin import credentials, firestore
+
+              info = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
+              firebase_admin.initialize_app(credentials.Certificate(info))
+              db = firestore.client()
+              uid = os.environ["FIREBASE_UID"].strip()
+              collection = db.collection("users").document(uid).collection("vocabBooks")
+              for book in books:
+                  ref = collection.document(book["fcid"])
+                  snap = ref.get()
+                  if snap.exists:
+                      # 부모님이 앱에서 이미 고른 선택은 그대로 둡니다.
+                      old = {w.get("word"): w.get("selected") for w in (snap.to_dict() or {}).get("words", [])}
+                      for w in book["words"]:
+                          if w["word"] in old and old[w["word"]] is not None:
+                              w["selected"] = old[w["word"]]
+                  ref.set({
+                      "fcid": book["fcid"],
+                      "title": book["title"],
+                      "words": book["words"],
+                      "planDates": firestore.ArrayUnion([today]),
+                      "updatedAt": firestore.SERVER_TIMESTAMP,
+                  }, merge=True)
+                  print("저장 완료:", book["fcid"])
+          PY

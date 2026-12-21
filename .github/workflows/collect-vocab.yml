@@ -197,10 +197,16 @@ jobs:
                   snap = ref.get()
                   if snap.exists:
                       # 부모님이 앱에서 이미 고른 선택은 그대로 둡니다.
-                      old = {w.get("word"): w.get("selected") for w in (snap.to_dict() or {}).get("words", [])}
+                      old_words = (snap.to_dict() or {}).get("words", [])
+                      old = {w.get("word"): w.get("selected") for w in old_words}
+                      # Claude가 넣어 둔 예문 뜻(exampleMean)도 그대로 둡니다.
+                      old_mean = {(w.get("word"), w.get("example")): w.get("exampleMean") for w in old_words if w.get("exampleMean")}
                       for w in book["words"]:
                           if w["word"] in old and old[w["word"]] is not None:
                               w["selected"] = old[w["word"]]
+                          mean = old_mean.get((w["word"], w["example"]))
+                          if mean:
+                              w["exampleMean"] = mean
                   ref.set({
                       "fcid": book["fcid"],
                       "title": book["title"],

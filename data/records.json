@@ -817,5 +817,26 @@
     "title": "Little Men 20: An Afternoon at the Museum",
     "score": "6",
     "seconds": 465
+  },
+  {
+    "date": "2026-12-31",
+    "time": "18:18",
+    "title": "Daddy Longlegs 1: A Perfectly Awful Day",
+    "score": "5",
+    "seconds": 395
+  },
+  {
+    "date": "2026-12-31",
+    "time": "18:25",
+    "title": "Daddy Longlegs 2: A Rare Opportunity",
+    "score": "5",
+    "seconds": 356
+  },
+  {
+    "date": "2026-12-31",
+    "time": "18:32",
+    "title": "Daddy Longlegs 3: First Days of School",
+    "score": "5",
+    "seconds": 382
   }
 ]
